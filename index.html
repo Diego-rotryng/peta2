@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Peta Penales Real</title>
+<style>
+*{box-sizing:border-box;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#03070b;font-family:Impact,Arial Black,sans-serif;color:#fff}
+#game{display:block;width:100vw;height:100vh;background:#071522;touch-action:none}
+#loader{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#071522;color:#ffd400;font-size:28px;z-index:3}
+</style>
+</head>
+<body>
+<div id="loader">Cargando PETA PENAL...</div>
+<canvas id="game"></canvas>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+let W=0,H=0,DPR=1;
+
+function resize(){
+  DPR=Math.max(1,Math.min(2,window.devicePixelRatio||1));
+  W=Math.floor(innerWidth*DPR); H=Math.floor(innerHeight*DPR);
+  canvas.width=W; canvas.height=H;
+}
+addEventListener("resize",resize); resize();
+
+const load=(src)=>new Promise(res=>{const i=new Image();i.onload=()=>res(i);i.src=src});
+let bg,petaImg,keeperImg;
+
+const G={
+  t:0, state:"ready",
+  aim:0, power:58, powerDir:1, type:"RASO",
+  ball:{x:.50,y:.755,vx:0,vy:0,r:15,spin:0,moving:false,z:0},
+  peta:{x:.335,y:.595,scale:1,kick:0,run:0,step:0},
+  keeper:{x:.50,y:.410,dir:1,step:0,dive:0,diveDir:1,bag:0},
+  scoreP:0, scoreK:0, attempts:0, maxAttempts:5,
+  msg:"¡APUNTÁ Y PATEÁ, PETA!",
+  shake:0, flash:0
+};
+
+function sx(x){return x*W}
+function sy(y){return y*H}
+function rr(x,y,w,h,r,fill,stroke="#fff",lw=2*DPR){
+  ctx.beginPath();ctx.roundRect(x,y,w,h,r);
+  if(fill){ctx.fillStyle=fill;ctx.fill()}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke()}
+}
+function txt(s,x,y,size,color="#fff",align="center"){
+  ctx.save();
+  ctx.font=`900 ${size}px Impact,Arial Black,sans-serif`;
+  ctx.textAlign=align;ctx.textBaseline="middle";
+  ctx.lineWidth=Math.max(3,size*.11);ctx.strokeStyle="#000";ctx.strokeText(s,x,y);
+  ctx.fillStyle=color;ctx.fillText(s,x,y);
+  ctx.restore();
+}
+function drawCover(img){
+  const ar=img.width/img.height, car=W/H;
+  let sw=img.width,sh=img.height,sx0=0,sy0=0;
+  if(ar>car){sw=sh*car;sx0=(img.width-sw)/2}else{sh=sw/car;sy0=(img.height-sh)/2}
+  ctx.drawImage(img,sx0,sy0,sw,sh,0,0,W,H);
+}
+function drawSprite(img,x,y,w,h,rot=0,alpha=1){
+  ctx.save();ctx.globalAlpha=alpha;ctx.translate(x,y);ctx.rotate(rot);
+  ctx.drawImage(img,-w/2,-h/2,w,h);
+  ctx.restore();
+}
+
+function drawPeta(){
+  const run=G.peta.run, kick=G.peta.kick;
+  const bob=Math.abs(Math.sin(G.t*.18))*7*DPR;
+  const lean=Math.sin(G.t*.11)*.025 + kick*.18;
+  const x=sx(G.peta.x) + run*90*DPR;
+  const y=sy(G.peta.y) - bob;
+  const w=Math.min(W,H)*.185;
+  const h=w*1.50;
+  drawSprite(petaImg,x,y,w,h,lean,1);
+
+  // pierna/patada falsa con smear visual sutil, usando el mismo sprite duplicado
+  if(kick>0){
+    drawSprite(petaImg,x+kick*18*DPR,y-kick*3*DPR,w,h,lean+.08,0.20*kick);
+  }
+}
+
+function drawKeeper(){
+  const idle=Math.sin(G.keeper.step);
+  const x=sx(G.keeper.x) + G.keeper.dive*G.keeper.diveDir*210*DPR;
+  const y=sy(G.keeper.y) - Math.abs(idle)*9*DPR + Math.abs(G.keeper.dive)*8*DPR;
+  const rot=idle*.045 + G.keeper.dive*G.keeper.diveDir*.40;
+  const w=Math.min(W,H)*.218;
+  const h=w*1.10;
+  drawSprite(keeperImg,x,y,w,h,rot,1);
+
+  // sombra y efecto de agite de bolsa
+  if(G.keeper.bag>0){
+    drawSprite(keeperImg,x+G.keeper.diveDir*18*DPR,y,w,h,rot+.04*G.keeper.diveDir,G.keeper.bag*.28);
+  }
+}
+
+function drawBall(){
+  const b=G.ball; const x=sx(b.x), y=sy(b.y)-b.z*DPR;
+  const r=b.r*DPR*(b.z>0?1.05:1);
+  ctx.save();ctx.translate(x,y);ctx.rotate(b.spin);
+  ctx.fillStyle="rgba(0,0,0,.35)";
+  ctx.beginPath();ctx.ellipse(5*DPR,r+10*DPR,r*1.15,r*.35,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle="#eee";ctx.strokeStyle="#111";ctx.lineWidth=2*DPR;
+  ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fill();ctx.stroke();
+  ctx.fillStyle="#111";
+  for(let i=0;i<5;i++){ctx.save();ctx.rotate(i*Math.PI*2/5);ctx.beginPath();ctx.ellipse(0,-r*.45,r*.19,r*.30,0,0,Math.PI*2);ctx.fill();ctx.restore()}
+  ctx.restore();
+}
+
+function drawAim(){
+  if(G.state!=="ready")return;
+  const bx=sx(G.ball.x), by=sy(G.ball.y);
+  const tx=sx(.50+G.aim*.25), ty=sy(.345);
+  ctx.save();ctx.setLineDash([10*DPR,10*DPR]);ctx.strokeStyle="rgba(255,230,0,.9)";ctx.lineWidth=3*DPR;
+  ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(tx,ty);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#ffee00";ctx.beginPath();ctx.arc(tx,ty,9*DPR,0,Math.PI*2);ctx.fill();ctx.restore();
+}
+
+function hud(){
+  txt(G.msg,W*.50,H*.185,Math.max(18,DPR*22),G.flash>0?"#ffe600":"#fff");
+
+  // force meter overlay clearer
+  rr(24*DPR,H-355*DPR,85*DPR,315*DPR,10*DPR,"rgba(0,0,0,.68)","rgba(255,255,255,.25)");
+  txt("FUERZA",66*DPR,H-330*DPR,17*DPR);
+  const mx=53*DPR,my=H-305*DPR,mw=36*DPR,mh=240*DPR;
+  let grad=ctx.createLinearGradient(0,my+mh,0,my);
+  grad.addColorStop(0,"#11df29");grad.addColorStop(.45,"#ffff00");grad.addColorStop(.78,"#ff7b00");grad.addColorStop(1,"#f00");
+  rr(mx,my,mw,mh,10*DPR,grad,"#fff",1.5*DPR);
+  ctx.fillStyle="#fff";ctx.fillRect(mx-9*DPR,my+mh-(G.power/100)*mh,mw+18*DPR,5*DPR);
+
+  // bottom scoreboard
+  rr(W*.30,H-72*DPR,W*.40,58*DPR,10*DPR,"rgba(0,0,0,.83)","rgba(255,255,255,.25)");
+  txt("PETA",W*.37,H-42*DPR,18*DPR);
+  txt(`${G.scoreP} - ${G.scoreK}`,W*.50,H-42*DPR,34*DPR,"#ffd400");
+  txt("LIPO (ARO)",W*.62,H-42*DPR,18*DPR);
+  txt("PENALES",W*.50,H-18*DPR,15*DPR,"#ffd400");
+
+  // controls
+  rr(W-255*DPR,H-292*DPR,225*DPR,86*DPR,14*DPR,"rgba(0,0,0,.72)","rgba(255,255,255,.25)");
+  txt("APUNTAR",W-142*DPR,H-270*DPR,17*DPR,"#ffd400");
+  button("left",W-238*DPR,H-248*DPR,50*DPR,50*DPR,"◀");
+  button("right",W-95*DPR,H-248*DPR,50*DPR,50*DPR,"▶");
+  button("up",W-166*DPR,H-288*DPR,50*DPR,50*DPR,"▲");
+  button("down",W-166*DPR,H-206*DPR,50*DPR,50*DPR,"▼");
+
+  button("raso",W-260*DPR,H-186*DPR,230*DPR,46*DPR,"RASO",G.type==="RASO");
+  button("potente",W-260*DPR,H-132*DPR,230*DPR,46*DPR,"POTENTE",G.type==="POTENTE");
+  button("picado",W-260*DPR,H-78*DPR,230*DPR,46*DPR,"PICADO",G.type==="PICADO");
+  button("kick",18*DPR,H-112*DPR,210*DPR,88*DPR,"PATEAR",true);
+
+  if(G.state==="ended"){
+    rr(W*.23,H*.36,W*.54,H*.24,22*DPR,"rgba(0,0,0,.88)","#ffd400",3*DPR);
+    txt("FIN DEL PARTIDO",W*.50,H*.42,42*DPR,"#ffd400");
+    txt(G.scoreP>G.scoreK?"PETA HÉROE IMPROBABLE":"PETA, ANDÁ A PRACTICAR",W*.50,H*.49,29*DPR);
+    txt("TOCÁ PATEAR PARA REVANCHA",W*.50,H*.55,22*DPR,"#fff");
+  }
+}
+const buttons=[];
+function button(id,x,y,w,h,label,on=false){
+  buttons.push({id,x,y,w,h});
+  rr(x,y,w,h,12*DPR,on?"rgba(255,210,0,.92)":"rgba(0,0,0,.74)","rgba(255,255,255,.35)");
+  txt(label,x+w/2,y+h/2,id==="kick"?26*DPR:18*DPR,on?"#111":"#fff");
+}
+
+function shoot(){
+  if(G.state==="ended"){resetGame();return}
+  if(G.state!=="ready" || G.attempts>=G.maxAttempts)return;
+  G.state="shooting"; G.msg="¡ARRANCA PETA!";
+  G.peta.run=0; G.peta.kick=0;
+  setTimeout(()=>{
+    G.peta.kick=1;
+    G.ball.moving=true;
+    const speed=.011+G.power/9000;
+    G.ball.vx=G.aim*speed*1.35;
+    G.ball.vy=-speed*(G.type==="POTENTE"?2.35:G.type==="PICADO"?1.65:1.95);
+    G.ball.z=G.type==="PICADO"?32:0;
+    G.keeper.diveDir=(Math.random()<.5?-1:1);
+    if(Math.abs(G.aim)>.33 && Math.random()<.75)G.keeper.diveDir=Math.sign(G.aim);
+    G.keeper.dive=.02; G.keeper.bag=1;
+    G.msg="¡LE PEGÓ PETA!";
+  },380);
+}
+function resolve(){
+  const target=.50+G.aim*.25;
+  const keeper=G.keeper.x + G.keeper.dive*G.keeper.diveDir*.20;
+  const onGoal=target>.31 && target<.69 && G.power>18 && G.power<96;
+  const miss=!onGoal || (G.type==="POTENTE" && G.power>88 && Math.random()<.32);
+  const saved=!miss && Math.abs(target-keeper)<.095 && Math.random()<.73;
+  G.attempts++;
+  if(miss){G.scoreK++;G.msg="¡AFUERA! CHAPA EXPLOTA";G.shake=18;G.flash=25}
+  else if(saved){G.scoreK++;G.msg="¡ATAJÓ LIPO CON LA BOLSA!";G.shake=16;G.flash=22}
+  else{G.scoreP++;G.msg="¡GOOOOL DE PETA! MILAGRO";G.shake=12;G.flash=24}
+  setTimeout(()=>{
+    if(G.attempts>=G.maxAttempts){G.state="ended";G.msg="PARTIDO TERMINADO"}
+    else resetShot();
+  },850)
+}
+function resetShot(){
+  G.state="ready";G.ball={x:.50,y:.755,vx:0,vy:0,r:15,spin:0,moving:false,z:0};
+  G.peta.run=0;G.peta.kick=0;G.keeper.dive=0;G.keeper.bag=0;
+  G.aim=0;G.power=58;G.msg="¡APUNTÁ Y PATEÁ, PETA!";
+}
+function resetGame(){G.scoreP=0;G.scoreK=0;G.attempts=0;resetShot()}
+
+function update(){
+  G.t++;
+  if(G.state==="ready"){
+    G.power+=G.powerDir*.75;if(G.power>92||G.power<18)G.powerDir*=-1;
+    G.peta.step+=.16;
+  }
+  if(G.state==="shooting" && !G.ball.moving) G.peta.run=Math.min(1,G.peta.run+.09);
+  if(G.peta.kick>0)G.peta.kick=Math.max(0,G.peta.kick-.045);
+
+  // keeper always visibly alive
+  G.keeper.step+=.22;
+  const sp=G.state==="ready"?.0046:.0025;
+  G.keeper.x+=G.keeper.dir*sp;
+  if(G.keeper.x>.64||G.keeper.x<.36){G.keeper.dir*=-1;G.keeper.bag=1}
+  G.keeper.y=.410+Math.sin(G.keeper.step)*.010;
+  G.keeper.bag=Math.max(0,G.keeper.bag-.035);
+  if(G.keeper.dive>0)G.keeper.dive=Math.min(1,G.keeper.dive+.072);
+
+  if(G.ball.moving){
+    G.ball.x+=G.ball.vx;G.ball.y+=G.ball.vy;G.ball.spin+=.36;
+    if(G.ball.z>0)G.ball.z=Math.max(0,G.ball.z-1.1);
+    if(G.ball.y<.35||G.ball.x<.05||G.ball.x>.95){G.ball.moving=false;resolve()}
+  }
+  G.shake=Math.max(0,G.shake-.7);G.flash=Math.max(0,G.flash-1);
+}
+function frame(){
+  update();
+  ctx.save();
+  if(G.shake>0)ctx.translate((Math.random()-.5)*G.shake*DPR,(Math.random()-.5)*G.shake*DPR);
+  drawCover(bg);
+  drawAim();
+  // Order: keeper behind, ball/player front
+  drawKeeper();
+  drawPeta();
+  drawBall();
+  ctx.restore();
+  buttons.length=0;
+  hud();
+  requestAnimationFrame(frame);
+}
+
+canvas.addEventListener("pointerdown",e=>{
+  const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*DPR,y=(e.clientY-r.top)*DPR;
+  for(const b of buttons){
+    if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h){
+      if(b.id==="left")G.aim=Math.max(-1,G.aim-.14);
+      if(b.id==="right")G.aim=Math.min(1,G.aim+.14);
+      if(b.id==="up")G.power=Math.min(100,G.power+8);
+      if(b.id==="down")G.power=Math.max(10,G.power-8);
+      if(b.id==="raso")G.type="RASO";
+      if(b.id==="potente")G.type="POTENTE";
+      if(b.id==="picado")G.type="PICADO";
+      if(b.id==="kick")shoot();
+      return;
+    }
+  }
+  if(G.state==="ready")G.aim=Math.max(-1,Math.min(1,(x/W-.5)/.25));
+});
+addEventListener("keydown",e=>{
+  const k=e.key.toLowerCase();
+  if(k==="arrowleft"||k==="a")G.aim=Math.max(-1,G.aim-.14);
+  if(k==="arrowright"||k==="d")G.aim=Math.min(1,G.aim+.14);
+  if(k==="arrowup"||k==="w")G.power=Math.min(100,G.power+8);
+  if(k==="arrowdown"||k==="s")G.power=Math.max(10,G.power-8);
+  if(k==="1")G.type="RASO"; if(k==="2")G.type="POTENTE"; if(k==="3")G.type="PICADO";
+  if(e.code==="Space"||e.key==="Enter")shoot();
+});
+Promise.all([load("assets/arena_bg.png"),load("assets/peta_sprite.png"),load("assets/keeper_sprite.png")]).then(v=>{
+  [bg,petaImg,keeperImg]=v;
+  document.getElementById("loader").style.display="none";
+  frame();
+});
+</script>
+</body>
+</html>
